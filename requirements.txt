@@ -1,0 +1,21 @@
+# Core
+numpy<2.0
+scipy<1.13
+
+# TTS engines
+kokoro-onnx==0.3.0
+chatterbox-tts==0.1.7
+
+# Audio processing
+soundfile
+pydub
+pyloudnorm
+noisereduce
+static-ffmpeg
+
+# ML
+torch
+torchaudio
+
+# Utilities
+tqdm

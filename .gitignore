@@ -1,0 +1,15 @@
+output/
+*.wav
+*.mp3
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.env
+models_cache/
+*.pt
+*.onnx
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
