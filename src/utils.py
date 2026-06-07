@@ -199,3 +199,32 @@ def chapter_index_from_path(path: Path) -> int:
     """Extract chapter index from a path like 03_machine_learning.wav."""
     m = re.match(r"^(\d+)_", path.name)
     return int(m.group(1)) if m else -1
+
+
+def stats_sidecar_path(audio_path: Path) -> Path:
+    """Return the per-chapter stats sidecar path for an audio file."""
+    return audio_path.with_suffix(audio_path.suffix + ".stats.json")
+
+
+def save_chapter_stats(audio_path: Path, chapter: Chapter) -> None:
+    """Persist per-chapter stats to a sidecar JSON next to the audio."""
+    sidecar = stats_sidecar_path(audio_path)
+    payload = {
+        "index": chapter.index,
+        "title": chapter.title,
+        "word_count": chapter.word_count,
+        "duration_sec": chapter.duration_sec,
+        "generation_sec": chapter.generation_sec,
+    }
+    sidecar.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def load_chapter_stats(audio_path: Path) -> dict | None:
+    """Load per-chapter stats from sidecar, or None if missing."""
+    sidecar = stats_sidecar_path(audio_path)
+    if not sidecar.exists():
+        return None
+    try:
+        return json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None

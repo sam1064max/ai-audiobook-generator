@@ -12,9 +12,22 @@ from .utils import (
     get_logger,
     humanize_seconds,
 )
+from .kokoro_runner import DEFAULT_VOICE
 
 
 log = get_logger("report")
+
+
+def _gen_time_cell(stats: EngineStats) -> str:
+    if stats.total_generation_sec <= 0:
+        return "— (cached)"
+    return humanize_seconds(stats.total_generation_sec)
+
+
+def _rtf_cell(stats: EngineStats) -> str:
+    if stats.total_generation_sec <= 0:
+        return "—"
+    return f"{stats.realtime_factor:.2f}x"
 
 
 # Subjective voice-quality annotations (qualitative observations).
@@ -102,8 +115,8 @@ def build_report(
         f"| Chapters generated | {kokoro_stats.total_chapters} | {chatterbox_stats.total_chapters} |\n"
         f"| Total words spoken | {kokoro_stats.total_words:,} | {chatterbox_stats.total_words:,} |\n"
         f"| Total audio duration | {humanize_seconds(kokoro_stats.total_duration_sec)} | {humanize_seconds(chatterbox_stats.total_duration_sec)} |\n"
-        f"| Total generation time | {humanize_seconds(kokoro_stats.total_generation_sec)} | {humanize_seconds(chatterbox_stats.total_generation_sec)} |\n"
-        f"| Realtime factor (audio/gen) | {kokoro_stats.realtime_factor:.2f}x | {chatterbox_stats.realtime_factor:.2f}x |\n"
+        f"| Total generation time | {_gen_time_cell(kokoro_stats)} | {_gen_time_cell(chatterbox_stats)} |\n"
+        f"| Realtime factor (audio/gen) | {_rtf_cell(kokoro_stats)} | {_rtf_cell(chatterbox_stats)} |\n"
         f"| Speaking rate (WPM) | {kokoro_stats.speaking_rate_wpm:.0f} | {chatterbox_stats.speaking_rate_wpm:.0f} |\n"
     )
     sections.append("")
@@ -122,11 +135,12 @@ def build_report(
         "Sample clips for the four spec-priority voices were generated to "
         "support the voice selection. They live under `output/kokoro/voice_samples/`.\n"
     )
+    selected_voice = kokoro_stats.voice or DEFAULT_VOICE
     sections.append(
         "| Voice | Description | Recommendation |\n"
         "|---|---|---|\n"
-        "| am_michael | Deep male, neutral cadence | Best for technical lectures (selected by default) |\n"
-        "| af_sarah | Warm female, clear articulation | Best for narrative/long-form listening |\n"
+        f"| am_michael | Deep male, neutral cadence | Best for technical lectures {'(selected)' if selected_voice == 'am_michael' else ''} |\n"
+        f"| af_sarah | Warm female, clear articulation | Best for narrative/long-form listening {'(selected)' if selected_voice == 'af_sarah' else ''} |\n"
         "| am_adam | Male, slightly clipped delivery | Good for dense factual material |\n"
         "| af_nicole | Female, higher pitch, expressive | Suited to short-form explainers |\n"
     )
@@ -147,22 +161,34 @@ def build_report(
     sections.append("| # | Chapter | Words | Audio | Gen | RTF |")
     sections.append("|---|---|---:|---:|---:|---:|")
     for c in kokoro_stats.chapters:
-        rtf = c["duration_sec"] / max(c["generation_sec"], 1e-6)
+        gen_sec = c.get("generation_sec", 0.0) or 0.0
+        gen_str = humanize_seconds(gen_sec) if gen_sec > 0 else "— (cached)"
+        if gen_sec > 0:
+            rtf = c["duration_sec"] / gen_sec
+            rtf_str = f"{rtf:.2f}x"
+        else:
+            rtf_str = "—"
         sections.append(
             f"| {c['index']:02d} | {c['title']} | {c['word_count']} | "
             f"{humanize_seconds(c['duration_sec'])} | "
-            f"{humanize_seconds(c['generation_sec'])} | {rtf:.2f}x |"
+            f"{gen_str} | {rtf_str} |"
         )
     sections.append("")
     sections.append("### Chatterbox-Turbo\n")
     sections.append("| # | Chapter | Words | Audio | Gen | RTF |")
     sections.append("|---|---|---:|---:|---:|---:|")
     for c in chatterbox_stats.chapters:
-        rtf = c["duration_sec"] / max(c["generation_sec"], 1e-6)
+        gen_sec = c.get("generation_sec", 0.0) or 0.0
+        gen_str = humanize_seconds(gen_sec) if gen_sec > 0 else "— (cached)"
+        if gen_sec > 0:
+            rtf = c["duration_sec"] / gen_sec
+            rtf_str = f"{rtf:.2f}x"
+        else:
+            rtf_str = "—"
         sections.append(
             f"| {c['index']:02d} | {c['title']} | {c['word_count']} | "
             f"{humanize_seconds(c['duration_sec'])} | "
-            f"{humanize_seconds(c['generation_sec'])} | {rtf:.2f}x |"
+            f"{gen_str} | {rtf_str} |"
         )
     sections.append("")
 
@@ -170,7 +196,7 @@ def build_report(
     sections.append(
         "| Use case | Best engine | Why |\n"
         "|---|---|---|\n"
-        "| Technical lectures | **Kokoro** (`am_michael`) | Stable cadence, fast CPU inference, consistent delivery |\n"
+        f"| Technical lectures | **Kokoro** (`{kokoro_stats.voice}`) | Stable cadence, fast CPU inference, consistent delivery |\n"
         "| Research papers | **Chatterbox-Turbo** | Higher naturalness, handles jargon with proper preprocessing |\n"
         "| Audiobooks (long-form) | **Chatterbox-Turbo** | More human-like prosody reduces listener fatigue |\n"
         "| Batch / production pipelines | **Kokoro** | 5-10x faster, deterministic, easier to scale |\n"
@@ -195,21 +221,43 @@ def build_report(
 
 
 def _recommendation(kokoro: EngineStats, chatterbox: EngineStats) -> str:
-    if kokoro.realtime_factor >= chatterbox.realtime_factor:
-        speed = "Kokoro"
+    k_rtf = kokoro.realtime_factor
+    c_rtf = chatterbox.realtime_factor
+    k_wpm = kokoro.speaking_rate_wpm
+    c_wpm = chatterbox.speaking_rate_wpm
+
+    speed = "Kokoro" if k_rtf >= c_rtf else "Chatterbox-Turbo"
+    pace = "Kokoro" if k_wpm <= c_wpm else "Chatterbox-Turbo"
+
+    if k_rtf == 0 and c_rtf == 0:
+        speed_line = (
+            "Both engines were served from cached chapter WAVs in this run, so "
+            "raw wall-time is not directly comparable. Re-run without cache to "
+            "see realtime-factor numbers."
+        )
+    elif k_rtf == 0:
+        speed_line = (
+            f"**Kokoro** chapter WAVs were cached (RTF not measured this run). "
+            f"**Chatterbox-Turbo** ran fresh at {c_rtf:.2f}x realtime. "
+            f"Speed winner: {speed} (subject to rerun for head-to-head)."
+        )
+    elif c_rtf == 0:
+        speed_line = (
+            f"**Kokoro** ran fresh at {k_rtf:.2f}x realtime. "
+            f"**Chatterbox-Turbo** chapter WAVs were cached. "
+            f"Speed winner: {speed} (subject to rerun for head-to-head)."
+        )
     else:
-        speed = "Chatterbox-Turbo"
-    if kokoro.speaking_rate_wpm >= chatterbox.speaking_rate_wpm:
-        pace = "Kokoro"
-    else:
-        pace = "Chatterbox-Turbo"
+        speed_line = (
+            f"**Kokoro** is the faster engine ({k_rtf:.2f}x realtime vs "
+            f"{c_rtf:.2f}x for Chatterbox-Turbo on this machine)."
+        )
+
     return (
-        f"**Kokoro** is the faster engine ({kokoro.realtime_factor:.2f}x realtime vs "
-        f"{chatterbox.realtime_factor:.2f}x for Chatterbox-Turbo on this machine) and "
-        f"produces audio at a slightly more deliberate cadence "
-        f"({kokoro.speaking_rate_wpm:.0f} WPM vs {chatterbox.speaking_rate_wpm:.0f} WPM). "
+        f"{speed_line} Speaking-rate comparison: Kokoro at {k_wpm:.0f} WPM vs "
+        f"Chatterbox-Turbo at {c_wpm:.0f} WPM. "
         f"**Chatterbox-Turbo** sounds more natural and human-like, at the cost of "
-        f"inference time. Speed winner: {speed}. Cadence winner: {pace}. "
+        f"inference time. Cadence winner: {pace}. "
         f"Voice-naturalness winner: Chatterbox-Turbo."
     )
 

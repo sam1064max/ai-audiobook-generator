@@ -32,7 +32,9 @@ from .utils import (
     audio_duration,
     ensure_dir,
     get_logger,
+    load_chapter_stats,
     sanitize_filename,
+    save_chapter_stats,
     word_count,
 )
 
@@ -157,9 +159,22 @@ class ChatterboxRunner:
         filename = f"{chapter.index:02d}_{sanitize_filename(chapter.title)}.wav"
         path = out_dir / filename
         if path.exists() and path.stat().st_size > 0:
-            log.info("Skipping (cached): %s", path.name)
-            chapter.audio_path = path
-            chapter.duration_sec = audio_duration(path)
+            cached = load_chapter_stats(path)
+            if cached:
+                chapter.audio_path = path
+                chapter.duration_sec = float(cached.get("duration_sec", 0.0))
+                chapter.generation_sec = float(cached.get("generation_sec", 0.0))
+                log.info(
+                    "Skipping (cached): %s (%.2fs, gen %.2fs)",
+                    path.name,
+                    chapter.duration_sec,
+                    chapter.generation_sec,
+                )
+            else:
+                chapter.audio_path = path
+                chapter.duration_sec = audio_duration(path)
+                chapter.generation_sec = 0.0
+                log.info("Skipping (cached, no sidecar): %s", path.name)
             return path
         log.info(
             "Chatterbox: rendering chapter %02d '%s' (%d words)",
@@ -185,6 +200,7 @@ class ChatterboxRunner:
         chapter.audio_path = path
         chapter.duration_sec = duration
         chapter.generation_sec = elapsed
+        save_chapter_stats(path, chapter)
         log.info(
             "Chatterbox: %s -> %.2fs audio in %.2fs (RTF %.2f)",
             path.name,

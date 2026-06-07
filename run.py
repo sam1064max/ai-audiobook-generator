@@ -118,7 +118,7 @@ def _run_kokoro(args: argparse.Namespace, chapters) -> EngineStats:
         speed=args.speed,
         sample_first=not args.skip_samples,
     )
-    _post_process(KOKORO_DIR, args)
+    _post_process(KOKORO_DIR, args, stem="kokoro")
     return stats
 
 
@@ -137,27 +137,27 @@ def _run_chatterbox(args: argparse.Namespace, chapters) -> EngineStats:
         audio_prompt_path=args.audio_prompt,
         config=config,
     )
-    _post_process(CHATTERBOX_DIR, args)
+    _post_process(CHATTERBOX_DIR, args, stem="chatterbox")
     return stats
 
 
-def _post_process(out_dir: Path, args: argparse.Namespace) -> Path | None:
+def _post_process(out_dir: Path, args: argparse.Namespace, stem: str) -> Path | None:
     chapters_dir = out_dir / "chapters"
     wav_files = sorted(chapters_dir.glob("*.wav"))
     if not wav_files:
         log.warning("No chapter WAVs found in %s; skipping merge", chapters_dir)
         return None
-    combined_wav = out_dir / (out_dir.name + ".wav")
-    with timer(f"merge {out_dir.name}"):
+    combined_wav = out_dir / f"ai_landscape_lecture_{stem}.wav"
+    with timer(f"merge {stem}"):
         merge_wavs(
             wav_files,
             combined_wav,
             normalize=not args.no_normalize,
             compress_audio=not args.no_compress,
         )
-    combined_mp3 = out_dir / (out_dir.name + ".mp3")
+    combined_mp3 = out_dir / f"ai_landscape_lecture_{stem}.mp3"
     if not args.skip_merge:
-        with timer(f"encode mp3 {out_dir.name}"):
+        with timer(f"encode mp3 {stem}"):
             wav_to_mp3(combined_wav, combined_mp3, bitrate="192k")
         return combined_mp3
     return combined_wav
@@ -201,8 +201,8 @@ def main() -> int:
             kokoro_stats=kokoro_stats,
             chatterbox_stats=chatterbox_stats,
             comparison_audio_paths={
-                "kokoro_mp3": "output/kokoro/kokoro.mp3",
-                "chatterbox_mp3": "output/chatterbox/chatterbox.mp3",
+                "kokoro_mp3": "output/kokoro/ai_landscape_lecture_kokoro.mp3",
+                "chatterbox_mp3": "output/chatterbox/ai_landscape_lecture_chatterbox.mp3",
             },
             source_markdown=args.input.name,
         )
