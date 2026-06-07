@@ -3,10 +3,19 @@ Chatterbox-Turbo TTS runner.
 
 Uses Resemble AI's ChatterboxTurboTTS. Targets a senior engineering
 lecturer style: stable pacing, low exaggeration, long-form-friendly.
+
+Long-form note:
+    The model's T3 component early-terminates on inputs much above ~200
+    words, hitting the max-new-tokens ceiling well before the speech is
+    finished. We work around this by sentence-aware sub-chunking inside
+    the runner at a configurable target size and concatenating the
+    resulting audio segments. This adds a small amount of inference
+    overhead but produces correct-length output.
 """
 
 from __future__ import annotations
 
+import re
 import shutil
 import time
 from dataclasses import dataclass
@@ -24,6 +33,7 @@ from .utils import (
     ensure_dir,
     get_logger,
     sanitize_filename,
+    word_count,
 )
 
 
@@ -33,6 +43,12 @@ DEFAULT_EXAGGERATION = 0.30  # Low, controlled
 DEFAULT_CFG_WEIGHT = 0.40    # Stability over expressiveness
 DEFAULT_TEMPERATURE = 0.7
 SAMPLE_RATE_TURBO = 24000
+# Chatterbox-Turbo's T3 component truncates outputs on long inputs. Empirically
+# ~150 words per inference is a safe upper bound for CPU inference.
+DEFAULT_CHUNK_WORDS = 150
+INTER_SEGMENT_GAP_SEC = 0.35
+
+SENTENCE_RE = re.compile(r"(?<=[\.\!\?])\s+(?=[A-Z\"'\(])")
 
 
 @dataclass
@@ -41,6 +57,7 @@ class ChatterboxConfig:
     cfg_weight: float = DEFAULT_CFG_WEIGHT
     temperature: float = DEFAULT_TEMPERATURE
     speed: float = 1.0
+    chunk_words: int = DEFAULT_CHUNK_WORDS
 
 
 class ChatterboxRunner:
@@ -66,24 +83,68 @@ class ChatterboxRunner:
             )
         return self._model
 
+    def _split_into_subchunks(self, text: str) -> list[str]:
+        """Split long text into ~chunk_words segments at sentence boundaries."""
+        wc = word_count(text)
+        if wc <= self.config.chunk_words:
+            return [text]
+        # Greedy packing of sentences until target is reached
+        sentences = SENTENCE_RE.split(text)
+        chunks: list[str] = []
+        current: list[str] = []
+        current_wc = 0
+        for s in sentences:
+            sw = word_count(s)
+            if current_wc + sw > self.config.chunk_words and current:
+                chunks.append(" ".join(current).strip())
+                current = [s]
+                current_wc = sw
+            else:
+                current.append(s)
+                current_wc += sw
+        if current:
+            chunks.append(" ".join(current).strip())
+        return chunks
+
     def synthesize(
         self,
         text: str,
         audio_prompt_path: Path | str | None = None,
     ) -> tuple[np.ndarray, int]:
-        """Synthesize a single text chunk with stable long-form settings."""
-        kwargs = dict(
-            text=text,
-            exaggeration=self.config.exaggeration,
-            cfg_weight=self.config.cfg_weight,
-            temperature=self.config.temperature,
-        )
-        if audio_prompt_path is not None:
-            kwargs["audio_prompt_path"] = str(audio_prompt_path)
-        wav = self.model.generate(**kwargs)
-        if isinstance(wav, torch.Tensor):
-            wav = wav.detach().cpu().float().numpy()
-        return np.asarray(wav, dtype=np.float32).reshape(-1), SAMPLE_RATE_TURBO
+        """
+        Synthesize text. Long inputs are split at sentence boundaries and
+        concatenated with small inter-segment silences.
+        """
+        subchunks = self._split_into_subchunks(text)
+        gap = np.zeros(int(INTER_SEGMENT_GAP_SEC * SAMPLE_RATE_TURBO), dtype=np.float32)
+        segments: list[np.ndarray] = []
+        for idx, sub in enumerate(subchunks, start=1):
+            if len(subchunks) > 1:
+                log.info(
+                    "  -> sub-chunk %d/%d (%d words)",
+                    idx,
+                    len(subchunks),
+                    word_count(sub),
+                )
+            kwargs = dict(
+                text=sub,
+                exaggeration=self.config.exaggeration,
+                cfg_weight=self.config.cfg_weight,
+                temperature=self.config.temperature,
+            )
+            if audio_prompt_path is not None:
+                kwargs["audio_prompt_path"] = str(audio_prompt_path)
+            wav = self.model.generate(**kwargs)
+            if isinstance(wav, torch.Tensor):
+                wav = wav.detach().cpu().float().numpy()
+            seg = np.asarray(wav, dtype=np.float32).reshape(-1)
+            if seg.size:
+                segments.append(seg)
+            if idx < len(subchunks):
+                segments.append(gap.copy())
+        if not segments:
+            return np.zeros(1, dtype=np.float32), SAMPLE_RATE_TURBO
+        return np.concatenate(segments), SAMPLE_RATE_TURBO
 
     def render_chapter(
         self,
@@ -108,6 +169,13 @@ class ChatterboxRunner:
         )
         t0 = time.perf_counter()
         text = f"{chapter.title}. {chapter.text}"
+        subchunks = self._split_into_subchunks(text)
+        if len(subchunks) > 1:
+            log.info(
+                "  -> %d sub-chunks (T3 long-form guard, %d words/chunk)",
+                len(subchunks),
+                self.config.chunk_words,
+            )
         samples, sr = self.synthesize(text, audio_prompt_path=audio_prompt_path)
         elapsed = time.perf_counter() - t0
         if sr != SAMPLE_RATE_TURBO:

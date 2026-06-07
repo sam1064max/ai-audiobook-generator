@@ -65,9 +65,11 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--chapter", type=int, default=None,
                    help="Render only the Nth chapter (0-indexed). Useful for smoke tests.")
     p.add_argument("--target-words", type=int, default=1000,
-                   help="Target words per chunk.")
+                   help="Target words per Kokoro chapter chunk.")
     p.add_argument("--max-words", type=int, default=1200,
-                   help="Hard cap on words per chunk.")
+                   help="Hard cap on words per Kokoro chapter chunk.")
+    p.add_argument("--cb-chunk-words", type=int, default=150,
+                   help="Sub-chunk size for Chatterbox-Turbo (handles long-form T3 truncation).")
     p.add_argument("--exaggeration", type=float, default=0.30,
                    help="Chatterbox exaggeration (0.0-1.0). Lower = more measured.")
     p.add_argument("--cfg-weight", type=float, default=0.40,
@@ -127,6 +129,7 @@ def _run_chatterbox(args: argparse.Namespace, chapters) -> EngineStats:
         exaggeration=args.exaggeration,
         cfg_weight=args.cfg_weight,
         temperature=args.temperature,
+        chunk_words=args.cb_chunk_words,
     )
     stats = chatterbox_generate(
         chapters=chapters,

@@ -37,15 +37,16 @@ log = get_logger("kokoro")
 VOICE_PRIORITY = ["am_michael", "af_sarah", "am_adam", "af_nicole"]
 DEFAULT_VOICE = "am_michael"
 
-# Kokoro-82M v0.19.1 model + voice embeddings (Hugging Face hexgrad hosting)
+# Kokoro-82M v0.19 model + voice embeddings (thewh1teagle/kokoro-onnx releases)
+# Note: kokoro-onnx 0.3.x expects voices.json (not voices.bin).
 KOKORO_MODEL_URL = (
-    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v0.19/kokoro-v0_19.onnx"
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files/kokoro-v0_19.onnx"
 )
 KOKORO_VOICES_URL = (
-    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v0.19/voices.bin"
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files/voices.json"
 )
 KOKORO_MODEL_NAME = "kokoro-v0_19.onnx"
-KOKORO_VOICES_NAME = "voices.bin"
+KOKORO_VOICES_NAME = "voices.json"
 
 
 @dataclass
